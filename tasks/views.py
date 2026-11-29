@@ -2085,51 +2085,157 @@ def update_status_ajax(request, task_id):
 
     })
 
-
 @login_required
 @require_POST
 def delete_task_ajax(request, task_id):
     task = get_object_or_404(Task, id=task_id)
 
-    if request.user.profile.role != "Admin":
-        return JsonResponse({"status": "error"}, status=403)
+    if not is_admin_strict(request.user):
+        return JsonResponse({"status": "error", "message": "Unauthorized"}, status=403)
 
-    # SOFT DELETE: Hide it from normal views instead of wiping it
+    # Read optional deletion reason if sent in JSON body
+    reason = ""
+    if request.body:
+        try:
+            data = json.loads(request.body)
+            reason = str(data.get("reason") or "").strip()
+        except (ValueError, TypeError):
+            reason = ""
+
+    # SOFT DELETE: Record who deleted it, when, and optional reason
     task.is_deleted = True
+    task.deleted_by = request.user
+    task.deleted_at = timezone.now()
+    task.deletion_reason = reason
     task.save()
 
     return JsonResponse({"status": "success"})
 
 
-# --- ADD THESE TWO NEW FUNCTIONS FOR THE DELETED TASKS BIN ---
-
 @login_required
 def deleted_tasks_ajax(request):
-    if request.user.profile.role != "Admin":
-        return JsonResponse({"status": "error"}, status=403)
+    if not is_admin_strict(request.user):
+        return JsonResponse({"status": "error", "message": "Unauthorized"}, status=403)
 
-    # Fetch all soft-deleted tasks, latest first
-    tasks = Task.objects.filter(is_deleted=True).order_by('-created_at')
+    dubai_tz = pytz.timezone('Asia/Dubai')
+
+    # Latest deleted first; fallback to created_at for previously deleted rows
+    tasks = (
+        Task.objects.filter(is_deleted=True)
+        .select_related('deleted_by')
+        .order_by(F('deleted_at').desc(nulls_last=True), '-created_at')
+    )
 
     task_list = []
     for t in tasks:
+        if t.deleted_at:
+            del_date = t.deleted_at.astimezone(dubai_tz).strftime('%Y-%m-%d %H:%M')
+        elif t.created_at:
+            del_date = t.created_at.astimezone(dubai_tz).strftime('%Y-%m-%d %H:%M')
+        else:
+            del_date = '-'
+
         task_list.append({
             'id': t.id,
             'job_id': t.job_id,
             'title': t.title,
             'project_type': t.project_type,
             'location': str(t.location),
-            'date': t.created_at.strftime('%Y-%m-%d %H:%M') if t.created_at else '-'
+            'date': del_date,
+            'deleted_by': t.deleted_by.username if t.deleted_by else 'Unknown',
+            'deletion_reason': t.deletion_reason or '',
         })
 
     return JsonResponse({'status': 'success', 'tasks': task_list})
 
 
 @login_required
+def deleted_task_detail_ajax(request, task_id):
+    if not is_admin_strict(request.user):
+        return JsonResponse({"status": "error", "message": "Unauthorized"}, status=403)
+
+    task = get_object_or_404(
+        Task.objects.select_related('created_by', 'deleted_by').prefetch_related(
+            'assigned_technicians', 'items', 'attachments', 'subtasks'
+        ),
+        id=task_id,
+        is_deleted=True
+    )
+
+    dubai_tz = pytz.timezone('Asia/Dubai')
+
+    def fmt_dt(dt):
+        return dt.astimezone(dubai_tz).strftime('%Y-%m-%d %I:%M %p') if dt else '--'
+
+    items = [
+        {'sub_category': item.sub_category, 'quantity': item.quantity}
+        for item in task.items.all()
+    ]
+
+    attachments = [
+        {
+            'image_url': att.image.url if att.image else '',
+            'video_url': att.video.url if att.video else '',
+            'uploaded_by': att.uploaded_by.username if att.uploaded_by else 'Unknown',
+            'created_at': fmt_dt(att.created_at),
+        }
+        for att in task.attachments.all().order_by('-created_at')
+    ]
+
+    complaints = [
+        {
+            'technician': c.technician.username if c.technician else 'Unknown',
+            'message': c.message,
+            'created_at': fmt_dt(c.created_at),
+        }
+        for c in Complaint.objects.filter(task=task).select_related('technician').order_by('-created_at')
+    ]
+
+    subtasks = [
+        {'title': st.title, 'completed': st.completed}
+        for st in SubTask.objects.filter(task=task)
+    ]
+
+    return JsonResponse({
+        'status': 'success',
+        'task': {
+            'id': task.id,
+            'job_id': task.job_id,
+            'title': task.title,
+            'status': task.status,
+            'priority': task.priority,
+            'project_type': task.project_type,
+            'building': task.building,
+            'unit': task.unit,
+            'location': str(task.location),
+            'budget': str(task.budget) if task.budget is not None else '0.00',
+            'description': task.description or '',
+            'assigned_to': task.assigned_to_display or 'Unassigned',
+            'created_by': task.created_by.username if task.created_by else '--',
+            'created_at': fmt_dt(task.created_at),
+            'started_at': fmt_dt(task.started_at),
+            'completed_at': fmt_dt(task.completed_at),
+            'deadline': fmt_dt(task.deadline),
+            'time_taken': task.time_taken,
+            'work_delay': task.work_delay,
+            'is_overdue': task.is_overdue,
+            'reward_points': task.reward_points_awarded or 0,
+            'deleted_by': task.deleted_by.username if task.deleted_by else 'Unknown',
+            'deleted_at': fmt_dt(task.deleted_at),
+            'deletion_reason': task.deletion_reason or '',
+            'items': items,
+            'attachments': attachments,
+            'complaints': complaints,
+            'subtasks': subtasks,
+        }
+    })
+
+
+@login_required
 @require_POST
 def manage_deleted_task_ajax(request, task_id):
-    if request.user.profile.role != "Admin":
-        return JsonResponse({"status": "error"}, status=403)
+    if not is_admin_strict(request.user):
+        return JsonResponse({"status": "error", "message": "Unauthorized"}, status=403)
 
     task = get_object_or_404(Task, id=task_id, is_deleted=True)
 
@@ -2139,12 +2245,29 @@ def manage_deleted_task_ajax(request, task_id):
 
         if action == 'restore':
             task.is_deleted = False
-            task.status = 'Pending'  # Push it back to the Pending board
+            task.deleted_by = None
+            task.deleted_at = None
+            task.deletion_reason = None
+            task.status = 'Pending'
+            task.started_at = None
+            task.is_overdue = False
+            if task.deadline and task.deadline < timezone.now():
+                task.deadline = timezone.now() + timedelta(days=4)
             task.save()
             return JsonResponse({"status": "success", "message": "Task restored to Pending."})
 
+        elif action == 'update_reason':
+            reason = str(data.get('reason') or '').strip()
+            task.deletion_reason = reason
+            task.save(update_fields=['deletion_reason'])
+            return JsonResponse({
+                "status": "success",
+                "message": "Deletion reason updated.",
+                "deletion_reason": reason
+            })
+
         elif action == 'permanent_delete':
-            task.delete()  # HARD DELETE: Permanently wipe from database
+            task.delete()
             return JsonResponse({"status": "success", "message": "Task permanently deleted."})
 
         else:

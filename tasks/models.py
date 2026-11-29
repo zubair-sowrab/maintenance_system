@@ -61,6 +61,24 @@ class Task(models.Model):
       default=False,
       help_text="Soft deletion flag. If True, task is hidden in the Trash bin."
   )
+  deleted_by = models.ForeignKey(
+      User,
+      on_delete=models.SET_NULL,
+      null=True,
+      blank=True,
+      related_name='deleted_tasks',
+      help_text="The user account that moved this task to the bin."
+  )
+  deleted_at = models.DateTimeField(
+      null=True,
+      blank=True,
+      help_text="Timestamp when this task was moved to the bin."
+  )
+  deletion_reason = models.TextField(
+      null=True,
+      blank=True,
+      help_text="Optional reason for deleting the task."
+  )
   created_by = models.ForeignKey(
       User,
       on_delete=models.SET_NULL,

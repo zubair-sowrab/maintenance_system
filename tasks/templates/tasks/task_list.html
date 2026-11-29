@@ -644,36 +644,63 @@
 
 
 <!-- TRASH BIN BUTTON -->
-{% if user.profile.role == 'Admin' %}
+{% if user.profile.role == 'Admin' or user.is_superuser %}
 <div class="d-flex justify-content-end mb-5">
     <button type="button" class="btn btn-outline-secondary btn-sm fw-bold shadow-sm" onclick="openDeletedTasksBin()">
         <i class="bi bi-trash3-fill me-1 text-danger"></i> Deleted Tasks Bin
     </button>
 </div>
 
-<!-- DELETED TASKS MODAL -->
+<!-- DELETED TASKS BIN MODAL -->
 <div class="modal fade" id="deletedTasksModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
         <div class="modal-content border-0 shadow">
             <div class="modal-header bg-secondary text-white p-3">
                 <h6 class="modal-title fw-bold"><i class="bi bi-trash3-fill me-2"></i>Deleted Tasks Bin</h6>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body p-0 bg-light">
-                <table class="table table-hover align-middle mb-0 text-center" style="font-size: 0.85rem;">
-                    <thead class="table-light sticky-top">
-                        <tr>
-                            <th>Job ID</th>
-                            <th class="text-start">Task Title</th>
-                            <th>Type</th>
-                            <th>Deleted On</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody id="deletedTasksTbody">
-                        <!-- Populated via AJAX -->
-                    </tbody>
-                </table>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0 text-center" style="font-size: 0.85rem;">
+                        <thead class="table-light sticky-top">
+                            <tr>
+                                <th>Job ID</th>
+                                <th class="text-start">Task Title (Click for Details)</th>
+                                <th>Type</th>
+                                <th>Deleted By</th>
+                                <th>Deleted On</th>
+                                <th class="text-start" style="min-width: 190px;">Reason</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="deletedTasksTbody">
+                            <!-- Populated via AJAX -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- READ-ONLY DELETED TASK DETAILS MODAL -->
+<div class="modal fade" id="deletedTaskDetailModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-dark text-white p-3">
+                <h6 class="modal-title fw-bold">
+                    <i class="bi bi-file-earmark-text me-2"></i>Deleted Task Details (Read-Only)
+                </h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body bg-light p-3 p-md-4" id="deletedTaskDetailBody">
+                <!-- Populated via AJAX -->
+            </div>
+            <div class="modal-footer bg-white d-flex justify-content-between">
+                <button type="button" class="btn btn-outline-secondary btn-sm fw-bold" onclick="backToDeletedBin()">
+                    <i class="bi bi-arrow-left me-1"></i> Back to Bin
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm fw-bold" data-bs-dismiss="modal">Close</button>
             </div>
         </div>
     </div>
@@ -1319,13 +1346,24 @@ document.addEventListener('DOMContentLoaded', function () {
 
 </script>
 
-{% if user.profile.role == 'Admin' %}
+{% if user.profile.role == 'Admin' or user.is_superuser %}
 <script>
+    function escapeHtml(str) {
+        if (str === null || str === undefined) return '';
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
     function openDeletedTasksBin() {
         const tbody = document.getElementById('deletedTasksTbody');
-        tbody.innerHTML = '<tr><td colspan="5" class="py-4"><div class="spinner-border spinner-border-sm text-secondary"></div> Loading...</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" class="py-4"><div class="spinner-border spinner-border-sm text-secondary"></div> Loading...</td></tr>';
 
-        const modal = new bootstrap.Modal(document.getElementById('deletedTasksModal'));
+        const modalEl = document.getElementById('deletedTasksModal');
+        const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
         modal.show();
 
         fetch("{% url 'deleted_tasks_ajax' %}")
@@ -1334,20 +1372,50 @@ document.addEventListener('DOMContentLoaded', function () {
             if (data.status === 'success') {
                 tbody.innerHTML = '';
                 if (data.tasks.length === 0) {
-                    tbody.innerHTML = '<tr><td colspan="5" class="py-4 text-muted fw-bold">The recycle bin is empty.</td></tr>';
+                    tbody.innerHTML = '<tr><td colspan="7" class="py-4 text-muted fw-bold">The recycle bin is empty.</td></tr>';
                     return;
                 }
 
                 data.tasks.forEach(t => {
+                    const reasonDisplay = t.deletion_reason
+                        ? `<span class="text-dark">${escapeHtml(t.deletion_reason)}</span>`
+                        : `<span class="text-muted fst-italic">No reason</span>`;
+
                     tbody.innerHTML += `
                         <tr id="del-row-${t.id}">
-                            <td class="text-muted fw-bold">${t.job_id}</td>
-                            <td class="text-start fw-bold text-dark">${t.title}<br><span class="text-muted small fw-normal"><i class="bi bi-geo-alt"></i> ${t.location}</span></td>
-                            <td><span class="badge bg-light text-dark border">${t.project_type}</span></td>
-                            <td class="text-secondary">${t.date}</td>
+                            <td class="text-muted fw-bold">${escapeHtml(t.job_id)}</td>
+                            <td class="text-start">
+                                <a href="javascript:void(0)" class="fw-bold text-primary text-decoration-none" onclick="openDeletedTaskDetail(${t.id})">
+                                    ${escapeHtml(t.title)}
+                                </a>
+                                <br>
+                                <span class="text-muted small fw-normal"><i class="bi bi-geo-alt"></i> ${escapeHtml(t.location)}</span>
+                            </td>
+                            <td><span class="badge bg-light text-dark border">${escapeHtml(t.project_type)}</span></td>
+                            <td>
+                                <span class="badge bg-dark text-white">
+                                    <i class="bi bi-person-fill me-1"></i>${escapeHtml(t.deleted_by)}
+                                </span>
+                            </td>
+                            <td class="text-secondary text-nowrap">${escapeHtml(t.date)}</td>
+                            <td class="text-start">
+                                <div class="d-flex justify-content-between align-items-start gap-2">
+                                    <div id="del-reason-text-${t.id}" class="small">${reasonDisplay}</div>
+                                    <button type="button"
+                                            class="btn btn-outline-secondary btn-sm py-0 px-2 flex-shrink-0"
+                                            data-reason="${escapeHtml(t.deletion_reason)}"
+                                            onclick="editDeletionReason(${t.id}, this)"
+                                            title="Add or Edit Reason">
+                                        <i class="bi bi-pencil-square"></i>
+                                    </button>
+                                </div>
+                            </td>
                             <td>
                                 <div class="btn-group shadow-sm">
-                                    <button class="btn btn-success btn-sm fw-bold" onclick="manageDeletedTask(${t.id}, 'restore')" title="Make Pending">
+                                    <button class="btn btn-outline-primary btn-sm fw-bold" onclick="openDeletedTaskDetail(${t.id})" title="View Details">
+                                        <i class="bi bi-eye"></i>
+                                    </button>
+                                    <button class="btn btn-success btn-sm fw-bold" onclick="manageDeletedTask(${t.id}, 'restore')" title="Make Task Pending">
                                         <i class="bi bi-arrow-counterclockwise"></i> Restore
                                     </button>
                                     <button class="btn btn-danger btn-sm fw-bold" onclick="manageDeletedTask(${t.id}, 'permanent_delete')" title="Delete Forever">
@@ -1359,7 +1427,225 @@ document.addEventListener('DOMContentLoaded', function () {
                     `;
                 });
             } else {
-                tbody.innerHTML = `<tr><td colspan="5" class="py-4 text-danger fw-bold">Error loading tasks.</td></tr>`;
+                tbody.innerHTML = '<tr><td colspan="7" class="py-4 text-danger fw-bold">Error loading tasks.</td></tr>';
+            }
+        })
+        .catch(() => {
+            tbody.innerHTML = '<tr><td colspan="7" class="py-4 text-danger fw-bold">Network error loading tasks.</td></tr>';
+        });
+    }
+
+    function openDeletedTaskDetail(taskId) {
+        const binModalEl = document.getElementById('deletedTasksModal');
+        const binModal = bootstrap.Modal.getInstance(binModalEl);
+        if (binModal) binModal.hide();
+
+        const detailBody = document.getElementById('deletedTaskDetailBody');
+        detailBody.innerHTML = '<div class="text-center py-5"><div class="spinner-border text-primary"></div><div class="mt-2 small text-muted">Loading task details...</div></div>';
+
+        const detailModalEl = document.getElementById('deletedTaskDetailModal');
+        const detailModal = bootstrap.Modal.getOrCreateInstance(detailModalEl);
+        detailModal.show();
+
+        fetch(`/api/tasks/deleted/detail/${taskId}/`)
+        .then(r => r.json())
+        .then(data => {
+            if (data.status !== 'success') {
+                detailBody.innerHTML = '<div class="alert alert-danger mb-0">Could not load task details.</div>';
+                return;
+            }
+
+            const t = data.task;
+
+            // Sub-items rows
+            const itemsHtml = t.items.length
+                ? t.items.map(i => `
+                    <tr>
+                        <td class="fw-semibold text-secondary">${escapeHtml(i.sub_category)}</td>
+                        <td class="fw-bold text-dark" style="white-space: pre-line;">${escapeHtml(i.quantity)}</td>
+                    </tr>
+                `).join('')
+                : '<tr><td colspan="2" class="text-muted text-center py-3 small">No structured sub-items logged.</td></tr>';
+
+            // Attachments gallery (view-only)
+            const attachmentsHtml = t.attachments.length
+                ? `<div class="row row-cols-2 row-cols-md-4 g-3">` + t.attachments.map(a => `
+                    <div class="col">
+                        <div class="card h-100 border shadow-sm">
+                            ${a.video_url
+                                ? `<video src="${escapeHtml(a.video_url)}" controls class="w-100" style="height: 130px; background: #000;"></video>`
+                                : (a.image_url
+                                    ? `<a href="${escapeHtml(a.image_url)}" target="_blank"><img src="${escapeHtml(a.image_url)}" class="card-img-top object-fit-cover" style="height: 130px; width: 100%;"></a>`
+                                    : `<div class="bg-light d-flex align-items-center justify-content-center text-muted small" style="height: 130px;">No Media</div>`
+                                )
+                            }
+                            <div class="p-2 bg-light border-top small">
+                                <div class="text-truncate fw-semibold"><i class="bi bi-person-fill me-1"></i>${escapeHtml(a.uploaded_by)}</div>
+                                <div class="text-muted" style="font-size: 0.75rem;">${escapeHtml(a.created_at)}</div>
+                            </div>
+                        </div>
+                    </div>
+                `).join('') + `</div>`
+                : '<p class="text-muted small mb-0">No media proofs attached.</p>';
+
+            // Complaints log
+            const complaintsHtml = t.complaints.length
+                ? t.complaints.map(c => `
+                    <div class="border rounded p-2 mb-2 bg-white">
+                        <div class="d-flex justify-content-between mb-1">
+                            <span class="badge bg-secondary">${escapeHtml(c.technician)}</span>
+                            <span class="text-muted small">${escapeHtml(c.created_at)}</span>
+                        </div>
+                        <p class="mb-0 small text-dark" style="white-space: pre-line;">${escapeHtml(c.message)}</p>
+                    </div>
+                `).join('')
+                : '<p class="text-muted small mb-0">No complaints registered.</p>';
+
+            // Subtasks list
+            const subtasksHtml = t.subtasks.length
+                ? t.subtasks.map(s => `
+                    <div class="d-flex justify-content-between align-items-center p-2 border-bottom bg-white">
+                        <span class="${s.completed ? 'text-decoration-line-through text-muted' : 'fw-semibold'}">${escapeHtml(s.title)}</span>
+                        <span class="badge ${s.completed ? 'bg-success' : 'bg-warning text-dark'}">${s.completed ? 'Done' : 'Pending'}</span>
+                    </div>
+                `).join('')
+                : '<p class="text-muted small mb-0">No subtasks added.</p>';
+
+            detailBody.innerHTML = `
+                <!-- DELETION AUDIT BANNER -->
+                <div class="alert alert-danger border-danger mb-3">
+                    <div class="row g-2 small">
+                        <div class="col-md-4"><strong>Deleted By:</strong> ${escapeHtml(t.deleted_by)}</div>
+                        <div class="col-md-4"><strong>Deleted On:</strong> ${escapeHtml(t.deleted_at)}</div>
+                        <div class="col-md-4"><strong>Reason:</strong> ${t.deletion_reason ? escapeHtml(t.deletion_reason) : '<span class="fst-italic">None provided</span>'}</div>
+                    </div>
+                </div>
+
+                <!-- HEADER SUMMARY -->
+                <div class="card border-0 shadow-sm mb-3">
+                    <div class="card-body">
+                        <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+                            <span class="badge bg-secondary px-3 py-2">${escapeHtml(t.status)}</span>
+                            <h5 class="mb-0 fw-bold text-primary">${escapeHtml(t.title)}</h5>
+                            ${t.is_overdue ? '<span class="badge bg-danger">LATE</span>' : ''}
+                        </div>
+                        <hr>
+                        <div class="row g-3 small">
+                            <div class="col-6 col-md-3"><span class="text-muted d-block">Job ID</span><strong>${escapeHtml(t.job_id)}</strong></div>
+                            <div class="col-6 col-md-3"><span class="text-muted d-block">Priority</span><strong class="${t.priority === 'Emergency' ? 'text-danger' : ''}">${escapeHtml(t.priority)}</strong></div>
+                            <div class="col-6 col-md-3"><span class="text-muted d-block">Project Type</span><strong>${escapeHtml(t.project_type)}</strong></div>
+                            <div class="col-6 col-md-3"><span class="text-muted d-block">Service Charge</span><strong class="text-success">${escapeHtml(t.budget)} AED</strong></div>
+
+                            <div class="col-12 col-md-6"><span class="text-muted d-block">Location</span><strong>${escapeHtml(t.location)}</strong></div>
+                            <div class="col-6 col-md-3"><span class="text-muted d-block">Assigned Technicians</span><strong>${escapeHtml(t.assigned_to)}</strong></div>
+                            <div class="col-6 col-md-3"><span class="text-muted d-block">Created By</span><strong>${escapeHtml(t.created_by)}</strong></div>
+
+                            <div class="col-6 col-md-3"><span class="text-muted d-block">Created At</span><strong>${escapeHtml(t.created_at)}</strong></div>
+                            <div class="col-6 col-md-3"><span class="text-muted d-block">Start Date</span><strong>${escapeHtml(t.started_at)}</strong></div>
+                            <div class="col-6 col-md-3"><span class="text-muted d-block">Completed Date</span><strong>${escapeHtml(t.completed_at)}</strong></div>
+                            <div class="col-6 col-md-3"><span class="text-muted d-block">Duration / Delay</span><strong>${escapeHtml(t.time_taken)}</strong>${t.work_delay !== '-' ? ` <span class="text-danger">(${escapeHtml(t.work_delay)})</span>` : ''}</div>
+
+                            <div class="col-6 col-md-3"><span class="text-muted d-block">Reward Points</span><strong>${escapeHtml(t.reward_points)} RP</strong></div>
+                        </div>
+
+                        <div class="mt-3">
+                            <span class="text-muted small d-block mb-1">Description</span>
+                            <div class="p-3 border rounded bg-light small" style="white-space: pre-line;">${t.description ? escapeHtml(t.description) : 'No description provided.'}</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- SUB-ITEMS BREAKDOWN -->
+                <div class="card border-0 shadow-sm mb-3">
+                    <div class="card-body">
+                        <h6 class="fw-bold border-bottom pb-2 mb-3"><i class="bi bi-tools text-success me-1"></i> Performed Sub-Items Breakdown</h6>
+                        <div class="table-responsive">
+                            <table class="table table-bordered table-sm mb-0 bg-white">
+                                <thead class="table-secondary">
+                                    <tr><th>Maintenance Item</th><th>Quantity / Details</th></tr>
+                                </thead>
+                                <tbody>${itemsHtml}</tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- MEDIA GALLERY -->
+                <div class="card border-0 shadow-sm mb-3">
+                    <div class="card-body">
+                        <h6 class="fw-bold border-bottom pb-2 mb-3"><i class="bi bi-camera-fill text-secondary me-1"></i> Task Media Log (${t.attachments.length})</h6>
+                        ${attachmentsHtml}
+                    </div>
+                </div>
+
+                <!-- COMPLAINTS & SUBTASKS -->
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <div class="card border-0 shadow-sm h-100">
+                            <div class="card-body">
+                                <h6 class="fw-bold border-bottom pb-2 mb-3"><i class="bi bi-journal-text text-danger me-1"></i> Complaints Log</h6>
+                                ${complaintsHtml}
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="card border-0 shadow-sm h-100">
+                            <div class="card-body">
+                                <h6 class="fw-bold border-bottom pb-2 mb-3"><i class="bi bi-list-check text-primary me-1"></i> Subtasks</h6>
+                                ${subtasksHtml}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        })
+        .catch(() => {
+            detailBody.innerHTML = '<div class="alert alert-danger mb-0">Network error while fetching task details.</div>';
+        });
+    }
+
+    function backToDeletedBin() {
+        const detailModal = bootstrap.Modal.getInstance(document.getElementById('deletedTaskDetailModal'));
+        if (detailModal) detailModal.hide();
+        openDeletedTasksBin();
+    }
+
+    function editDeletionReason(taskId, btnEl) {
+        const currentReason = btnEl.getAttribute('data-reason') || '';
+
+        Swal.fire({
+            title: 'Deletion Reason',
+            input: 'textarea',
+            inputValue: currentReason,
+            inputPlaceholder: 'Enter reason for deleting this task (can be left empty)...',
+            showCancelButton: true,
+            confirmButtonText: 'Save Reason',
+            confirmButtonColor: '#0d6efd'
+        }).then((result) => {
+            if (result.isConfirmed) {
+                const newReason = (result.value || '').trim();
+
+                fetch(`/api/tasks/deleted/manage/${taskId}/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
+                    body: JSON.stringify({ action: 'update_reason', reason: newReason })
+                })
+                .then(r => r.json())
+                .then(data => {
+                    if (data.status === 'success') {
+                        btnEl.setAttribute('data-reason', data.deletion_reason);
+                        const reasonCell = document.getElementById(`del-reason-text-${taskId}`);
+                        if (reasonCell) {
+                            reasonCell.innerHTML = data.deletion_reason
+                                ? `<span class="text-dark">${escapeHtml(data.deletion_reason)}</span>`
+                                : `<span class="text-muted fst-italic">No reason</span>`;
+                        }
+                        Swal.fire({ icon: 'success', title: 'Saved', timer: 1200, showConfirmButton: false });
+                    } else {
+                        Swal.fire('Error', data.message || 'Could not update reason.', 'error');
+                    }
+                })
+                .catch(() => Swal.fire('Error', 'Network error occurred.', 'error'));
             }
         });
     }
@@ -1385,8 +1671,9 @@ document.addEventListener('DOMContentLoaded', function () {
                 .then(r => r.json())
                 .then(data => {
                     if (data.status === 'success') {
-                        document.getElementById(`del-row-${taskId}`).remove();
-                        Swal.fire({title: 'Success!', text: data.message, icon: 'success', timer: 1500, showConfirmButton: false});
+                        const row = document.getElementById(`del-row-${taskId}`);
+                        if (row) row.remove();
+                        Swal.fire({ title: 'Success!', text: data.message, icon: 'success', timer: 1500, showConfirmButton: false });
                         if (actionType === 'restore') { setTimeout(() => location.reload(), 1500); }
                     } else {
                         Swal.fire('Error', data.message, 'error');
