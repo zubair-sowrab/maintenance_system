@@ -152,4 +152,11 @@ path('api/tasks/deleted/', views.deleted_tasks_ajax, name='deleted_tasks_ajax'),
 path('api/tasks/deleted/', views.deleted_tasks_ajax, name='deleted_tasks_ajax'),
 path('api/tasks/deleted/detail/<int:task_id>/', views.deleted_task_detail_ajax, name='deleted_task_detail_ajax'),
 path('api/tasks/deleted/manage/<int:task_id>/', views.manage_deleted_task_ajax, name='manage_deleted_task_ajax'),
+
+
+# Technician Daily Reviews (Admin Only)
+path('reviews/', views.technician_reviews_page, name='technician_reviews'),
+path('reviews/ajax/save-batch/', views.save_technician_reviews_ajax, name='save_technician_reviews_ajax'),
+path('reviews/ajax/update/<int:review_id>/', views.update_technician_review_ajax, name='update_technician_review_ajax'),
+path('reviews/ajax/delete/<int:review_id>/', views.delete_technician_review_ajax, name='delete_technician_review_ajax'),
 ]

@@ -830,3 +830,33 @@ class AttendanceRecord(models.Model):
         if mins > 0:
             parts.append(f"{mins} min{'s' if mins != 1 else ''}")
         return " ".join(parts)
+
+
+
+
+class TechnicianReview(models.Model):
+    technician = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='daily_reviews'
+    )
+    review_date = models.DateField(default=timezone.localdate)
+    discipline = models.TextField(blank=True, null=True)
+    review = models.TextField(blank=True, null=True)
+    remark = models.TextField(blank=True, null=True)
+    reviewed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='reviews_given'
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ('technician', 'review_date')
+        ordering = ['-review_date', '-created_at']
+
+    def __str__(self):
+        return f"{self.technician.username} - {self.review_date}"

@@ -1,0 +1,889 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block content %}
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+
+<style>
+    .review-table th {
+        font-size: 0.82rem;
+        text-transform: uppercase;
+        letter-spacing: 0.4px;
+        white-space: nowrap;
+    }
+    .review-table td {
+        vertical-align: middle;
+        font-size: 0.88rem;
+    }
+    .review-textarea {
+        resize: vertical;
+        min-height: 44px;
+        font-size: 0.86rem;
+    }
+    .nav-pills .nav-link {
+        color: #495057;
+        font-weight: 700;
+        border-radius: 0.45rem;
+    }
+    .nav-pills .nav-link.active {
+        background-color: #0d6efd;
+        color: #fff;
+        box-shadow: 0 2px 6px rgba(13, 110, 253, 0.25);
+    }
+    .pre-line-cell {
+        white-space: pre-line;
+        max-width: 260px;
+        word-wrap: break-word;
+    }
+</style>
+
+<!-- STICKY TOP HEADER -->
+<div class="sticky-top bg-white p-3 shadow-sm d-flex flex-wrap justify-content-between align-items-center mb-4 rounded-bottom gap-2">
+    <div class="d-flex align-items-center">
+        <a href="{% url 'dashboard' %}" class="btn btn-outline-dark btn-sm fw-bold">← Dashboard</a>
+        <h5 class="ms-3 mb-0 fw-bold text-dark">
+            <i class="bi bi-clipboard2-check-fill text-primary me-2"></i>Technician Daily Reviews
+        </h5>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+        <span class="badge bg-light text-dark border px-3 py-2">
+            <i class="bi bi-calendar3 text-primary me-1"></i> Today: {{ today_display }}
+        </span>
+        <span class="badge bg-primary px-3 py-2">
+            <i class="bi bi-people-fill me-1"></i> {{ reviewed_today_count }} / {{ total_tech_count }} Reviewed Today
+        </span>
+    </div>
+</div>
+
+<!-- TWO-TAB NAVIGATION -->
+<ul class="nav nav-pills bg-white p-2 rounded-3 shadow-sm border mb-4" id="reviewTabs" role="tablist" style="width: fit-content;">
+    <li class="nav-item" role="presentation">
+        <button class="nav-link px-4 py-2 {% if active_tab != 'history' %}active{% endif %}"
+                id="daily-tab" data-bs-toggle="pill" data-bs-target="#daily-pane"
+                type="button" role="tab" onclick="setActiveTabUrl('daily')">
+            <i class="bi bi-pencil-square me-1"></i> Daily Review
+            <span class="badge bg-light text-primary ms-1">{{ reviewed_today_count }}</span>
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link px-4 py-2 {% if active_tab == 'history' %}active{% endif %}"
+                id="history-tab" data-bs-toggle="pill" data-bs-target="#history-pane"
+                type="button" role="tab" onclick="setActiveTabUrl('history')">
+            <i class="bi bi-clock-history me-1"></i> Past & Saved Records
+            <span class="badge bg-light text-dark ms-1">{{ history_reviews|length }}</span>
+        </button>
+    </li>
+</ul>
+
+<div class="tab-content" id="reviewTabsContent">
+
+    <!-- ========================================== -->
+    <!-- TAB 1: DAILY REVIEW (CREATE/SAVE/EDIT/DEL) -->
+    <!-- ========================================== -->
+    <div class="tab-pane fade {% if active_tab != 'history' %}show active{% endif %}" id="daily-pane" role="tabpanel">
+
+        <!-- NEW REVIEW ENTRY CARD -->
+        <div class="card shadow-sm border-0 mb-4 rounded-3" style="border-left: 5px solid #0d6efd !important;">
+            <div class="card-body p-3 p-md-4">
+                <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+                    <div>
+                        <h6 class="fw-bold text-primary mb-0">
+                            <i class="bi bi-plus-circle-fill me-1"></i> Create Today's Technician Reviews ({{ today_display }})
+                        </h6>
+                        <small class="text-muted">Select a technician, fill any desired fields (fields can be left empty), then press <strong>Next</strong> to review another technician.</small>
+                    </div>
+                    <span class="badge bg-secondary-subtle text-dark border px-3 py-2">
+                        <i class="bi bi-person-badge me-1 text-primary"></i> Reviewed By: <strong>{{ request.user.username }}</strong>
+                    </span>
+                </div>
+
+                {% if remaining_technicians_data %}
+                <div class="table-responsive">
+                    <table class="table table-bordered align-middle bg-white review-table mb-3" id="dailyEntryTable">
+                        <thead class="table-light">
+                            <tr>
+                                <th style="width: 20%; min-width: 180px;">Technician Name</th>
+                                <th style="width: 24%; min-width: 170px;">Discipline</th>
+                                <th style="width: 26%; min-width: 190px;">Review</th>
+                                <th style="width: 24%; min-width: 170px;">Remark</th>
+                                <th class="text-center" style="width: 6%;">Remove</th>
+                            </tr>
+                        </thead>
+                        <tbody id="draftReviewRows">
+                            <!-- Rows populated dynamically via JS -->
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <button type="button" id="btnNextTechnician" class="btn btn-outline-primary btn-sm fw-bold px-3" onclick="addNextReviewRow()">
+                        <i class="bi bi-plus-lg me-1"></i> Next
+                    </button>
+
+                    <button type="button" id="btnSaveDraftReviews" class="btn btn-success btn-sm fw-bold px-4 shadow-sm" onclick="saveBatchReviews()">
+                        <i class="bi bi-check2-circle me-1"></i> Save Reviews
+                    </button>
+                </div>
+                {% else %}
+                <div class="alert alert-success border-0 mb-0 d-flex align-items-center">
+                    <i class="bi bi-check-circle-fill fs-5 me-2"></i>
+                    <div>
+                        <strong>All active technicians have been reviewed for today ({{ today_display }}).</strong>
+                        You can still edit or delete any of today's reviews below.
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- TODAY'S SAVED REVIEWS CARD (EDIT / DELETE) -->
+        <div class="card shadow-sm border-0 mb-4 rounded-3" style="border-left: 5px solid #198754 !important;">
+            <div class="card-body p-3 p-md-4">
+                <h6 class="fw-bold text-success border-bottom pb-2 mb-3">
+                    <i class="bi bi-check-all me-1"></i> Saved Reviews for Today ({{ today_display }})
+                </h6>
+
+                <div class="table-responsive">
+                    <table class="table table-bordered table-hover align-middle bg-white review-table mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Technician Name</th>
+                                <th>Discipline</th>
+                                <th>Review</th>
+                                <th>Remark</th>
+                                <th>Reviewed By</th>
+                                <th class="text-center" style="width: 130px;">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for rev in todays_reviews %}
+                            <tr id="today-rev-row-{{ rev.id }}">
+                                <td class="fw-bold text-dark">
+                                    <i class="bi bi-person-circle text-primary me-1"></i>{{ rev.technician.username }}
+                                </td>
+                                <td class="pre-line-cell">{{ rev.discipline|default:"-" }}</td>
+                                <td class="pre-line-cell">{{ rev.review|default:"-" }}</td>
+                                <td class="pre-line-cell">{{ rev.remark|default:"-" }}</td>
+                                <td>
+                                    <span class="badge bg-dark text-white">
+                                        <i class="bi bi-shield-check me-1"></i>{{ rev.reviewed_by.username|default:"Unknown" }}
+                                    </span>
+                                </td>
+                                <td class="text-center">
+                                    <div class="btn-group btn-group-sm shadow-sm">
+                                        <button type="button"
+                                                class="btn btn-outline-primary fw-bold"
+                                                data-id="{{ rev.id }}"
+                                                data-tech="{{ rev.technician.username }}"
+                                                data-date="{{ rev.review_date|date:'d/m/Y' }}"
+                                                data-reviewed-by="{{ rev.reviewed_by.username|default:'Unknown' }}"
+                                                data-discipline="{{ rev.discipline|default:'' }}"
+                                                data-review="{{ rev.review|default:'' }}"
+                                                data-remark="{{ rev.remark|default:'' }}"
+                                                onclick="openEditReviewModal(this)"
+                                                title="Edit Review">
+                                            <i class="bi bi-pencil-square"></i>
+                                        </button>
+                                        <button type="button"
+                                                class="btn btn-outline-danger fw-bold"
+                                                onclick="deleteReview({{ rev.id }}, 'daily')"
+                                                title="Delete Review">
+                                            <i class="bi bi-trash-fill"></i>
+                                        </button>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% empty %}
+                            <tr>
+                                <td colspan="6" class="text-center py-4 text-muted">
+                                    No reviews saved for today yet. Use the form above to start reviewing technicians.
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- TAB 2: PAST & SAVED RECORDS (FILTER/EXPORT)-->
+    <!-- ========================================== -->
+    <div class="tab-pane fade {% if active_tab == 'history' %}show active{% endif %}" id="history-pane" role="tabpanel">
+
+        <!-- FILTER BAR -->
+        <div class="card shadow-sm border-0 mb-4 bg-white rounded-3">
+            <div class="card-body p-3">
+                <h6 class="fw-bold text-secondary mb-3">
+                    <i class="bi bi-funnel-fill text-primary me-1"></i> Filter Saved Reviews
+                </h6>
+                <form method="GET" action="{% url 'technician_reviews' %}">
+                    <input type="hidden" name="tab" value="history">
+                    <div class="row g-3 align-items-end">
+                        <div class="col-12 col-md-3">
+                            <label class="small fw-bold text-muted mb-1">Technician Name</label>
+                            <select name="technician" class="form-select form-select-sm bg-light">
+                                <option value="">All Technicians</option>
+                                {% for tech in all_technicians %}
+                                    <option value="{{ tech.id }}" {% if selected_technician == tech.id|stringformat:"s" %}selected{% endif %}>
+                                        {{ tech.username }}
+                                    </option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <label class="small fw-bold text-muted mb-1">Date From</label>
+                            <input type="text" name="date_from" class="form-control form-control-sm flatpickr-date bg-light" value="{{ date_from }}" placeholder="Select start date">
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <label class="small fw-bold text-muted mb-1">Date To</label>
+                            <input type="text" name="date_to" class="form-control form-control-sm flatpickr-date bg-light" value="{{ date_to }}" placeholder="Select end date">
+                        </div>
+                        <div class="col-12 col-md-3 d-flex justify-content-end gap-2">
+                            <a href="{% url 'technician_reviews' %}?tab=history" class="btn btn-light btn-sm px-3 fw-bold border">
+                                <i class="bi bi-arrow-counterclockwise"></i> Reset
+                            </a>
+                            <button type="submit" class="btn btn-primary btn-sm fw-bold px-4">
+                                <i class="bi bi-search me-1"></i> Apply
+                            </button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- SELECTION + PRINT / EXPORT TOOLBAR -->
+        <div class="d-flex justify-content-between flex-wrap gap-2 mb-3 bg-light p-2 px-3 rounded border align-items-center">
+            <div class="d-flex align-items-center gap-3 flex-wrap">
+                <div class="form-check m-0">
+                    <input class="form-check-input border-dark" type="checkbox" id="selectAllReviews" style="transform: scale(1.15);">
+                    <label class="form-check-label fw-bold text-dark ms-1" for="selectAllReviews">Select All</label>
+                </div>
+                <span id="selectionStatusText" class="small text-muted fw-semibold">
+                    None selected (Print/Export will include all {{ history_reviews|length }} filtered record{{ history_reviews|length|pluralize }})
+                </span>
+            </div>
+
+            <div class="d-flex gap-2">
+                <button type="button" class="btn btn-dark btn-sm fw-bold shadow-sm" onclick="printSelectedReviews()">
+                    <i class="bi bi-printer me-1"></i> Print
+                </button>
+                <button type="button" class="btn btn-success btn-sm fw-bold shadow-sm" onclick="exportReviewsCSV()">
+                    <i class="bi bi-download me-1"></i> Export CSV
+                </button>
+            </div>
+        </div>
+
+        <!-- SAVED RECORDS TABLE -->
+        <div class="card shadow-sm border-0 rounded-3">
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-bordered table-hover align-middle bg-white review-table mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th class="text-center" style="width: 45px;">#</th>
+                                <th>Date</th>
+                                <th>Technician Name</th>
+                                <th>Discipline</th>
+                                <th>Review</th>
+                                <th>Remark</th>
+                                <th>Reviewed By</th>
+                                <th class="text-center" style="width: 120px;">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for rev in history_reviews %}
+                            <tr id="hist-rev-row-{{ rev.id }}">
+                                <td class="text-center">
+                                    <input type="checkbox" class="form-check-input review-row-checkbox border-secondary" value="{{ rev.id }}" style="transform: scale(1.1);">
+                                </td>
+                                <td class="text-nowrap fw-semibold text-secondary">{{ rev.review_date|date:"d/m/Y" }}</td>
+                                <td class="fw-bold text-dark text-nowrap">
+                                    <i class="bi bi-person-circle text-primary me-1"></i>{{ rev.technician.username }}
+                                </td>
+                                <td class="pre-line-cell">{{ rev.discipline|default:"-" }}</td>
+                                <td class="pre-line-cell">{{ rev.review|default:"-" }}</td>
+                                <td class="pre-line-cell">{{ rev.remark|default:"-" }}</td>
+                                <td class="text-nowrap">
+                                    <span class="badge bg-dark text-white">
+                                        <i class="bi bi-shield-check me-1"></i>{{ rev.reviewed_by.username|default:"Unknown" }}
+                                    </span>
+                                </td>
+                                <td class="text-center">
+                                    <div class="btn-group btn-group-sm shadow-sm">
+                                        <button type="button"
+                                                class="btn btn-outline-primary fw-bold"
+                                                data-id="{{ rev.id }}"
+                                                data-tech="{{ rev.technician.username }}"
+                                                data-date="{{ rev.review_date|date:'d/m/Y' }}"
+                                                data-reviewed-by="{{ rev.reviewed_by.username|default:'Unknown' }}"
+                                                data-discipline="{{ rev.discipline|default:'' }}"
+                                                data-review="{{ rev.review|default:'' }}"
+                                                data-remark="{{ rev.remark|default:'' }}"
+                                                onclick="openEditReviewModal(this)"
+                                                title="Edit Review">
+                                            <i class="bi bi-pencil-square"></i>
+                                        </button>
+                                        <button type="button"
+                                                class="btn btn-outline-danger fw-bold"
+                                                onclick="deleteReview({{ rev.id }}, 'history')"
+                                                title="Delete Review">
+                                            <i class="bi bi-trash-fill"></i>
+                                        </button>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% empty %}
+                            <tr>
+                                <td colspan="8" class="text-center py-5 text-muted">
+                                    <i class="bi bi-inbox fs-3 d-block mb-2 text-secondary"></i>
+                                    No saved review records match your filters.
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- EDIT REVIEW MODAL (SHARED BY BOTH TABS) -->
+<div class="modal fade" id="editReviewModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-primary text-white p-3">
+                <h6 class="modal-title fw-bold">
+                    <i class="bi bi-pencil-square me-2"></i>Edit Technician Review
+                </h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body bg-light p-3 p-md-4">
+                <input type="hidden" id="editReviewId">
+                <div class="d-flex flex-wrap gap-2 mb-3">
+                    <span class="badge bg-white text-dark border px-3 py-2">
+                        Technician: <strong id="editReviewTech"></strong>
+                    </span>
+                    <span class="badge bg-white text-dark border px-3 py-2">
+                        Date: <strong id="editReviewDate"></strong>
+                    </span>
+                    <span class="badge bg-dark text-white px-3 py-2">
+                        Last Reviewed By: <strong id="editReviewBy"></strong>
+                    </span>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label small fw-bold text-secondary">Discipline</label>
+                    <textarea id="editDiscipline" class="form-control form-control-sm" rows="2" placeholder="Optional..."></textarea>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small fw-bold text-secondary">Review</label>
+                    <textarea id="editReviewText" class="form-control form-control-sm" rows="3" placeholder="Optional..."></textarea>
+                </div>
+                <div class="mb-1">
+                    <label class="form-label small fw-bold text-secondary">Remark</label>
+                    <textarea id="editRemark" class="form-control form-control-sm" rows="2" placeholder="Optional..."></textarea>
+                </div>
+            </div>
+            <div class="modal-footer bg-white">
+                <button type="button" class="btn btn-secondary btn-sm fw-bold" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" id="btnConfirmEditReview" class="btn btn-primary btn-sm fw-bold px-4" onclick="submitEditReview()">
+                    <i class="bi bi-check-lg me-1"></i> Save Changes
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- SAFE JSON PAYLOADS FROM DJANGO -->
+{{ remaining_technicians_data|json_script:"remaining-techs-data" }}
+{{ history_reviews_data|json_script:"history-reviews-data" }}
+
+<script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+<script>
+    const remainingTechnicians = JSON.parse(document.getElementById('remaining-techs-data').textContent);
+    const historyReviewsData = JSON.parse(document.getElementById('history-reviews-data').textContent);
+    let currentTabState = "{{ active_tab }}";
+
+    function escapeHtml(str) {
+        if (str === null || str === undefined) return '';
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function setActiveTabUrl(tabName) {
+        currentTabState = tabName;
+        const url = new URL(window.location.href);
+        url.searchParams.set('tab', tabName);
+        window.history.replaceState({}, '', url);
+    }
+
+    function reloadPreservingTab(tabOverride) {
+        const url = new URL(window.location.href);
+        url.searchParams.set('tab', tabOverride || currentTabState);
+        window.location.href = url.toString();
+    }
+
+    // ==============================================
+    // TAB 1: DYNAMIC ROW-BY-ROW REVIEW BUILDER
+    // ==============================================
+    function getSelectedTechIds(excludeSelectEl) {
+        const selected = new Set();
+        document.querySelectorAll('#draftReviewRows .tech-select').forEach(sel => {
+            if (sel !== excludeSelectEl && sel.value) {
+                selected.add(String(sel.value));
+            }
+        });
+        return selected;
+    }
+
+    function refreshAllDropdowns() {
+        const rows = document.querySelectorAll('#draftReviewRows tr');
+        const totalRemaining = remainingTechnicians.length;
+
+        rows.forEach(row => {
+            const select = row.querySelector('.tech-select');
+            const currentVal = String(select.value || '');
+            const takenByOthers = getSelectedTechIds(select);
+
+            select.innerHTML = '<option value="">-- Select Technician --</option>';
+            remainingTechnicians.forEach(t => {
+                const tid = String(t.id);
+                if (!takenByOthers.has(tid) || tid === currentVal) {
+                    const opt = document.createElement('option');
+                    opt.value = tid;
+                    opt.textContent = t.username;
+                    if (tid === currentVal) opt.selected = true;
+                    select.appendChild(opt);
+                }
+            });
+
+            // Hide remove button if only 1 draft row exists
+            const removeBtn = row.querySelector('.btn-remove-draft');
+            if (removeBtn) {
+                removeBtn.disabled = (rows.length <= 1);
+            }
+        });
+
+        // Disable "Next" once we already have as many rows as remaining technicians
+        const btnNext = document.getElementById('btnNextTechnician');
+        if (btnNext) {
+            if (rows.length >= totalRemaining) {
+                btnNext.disabled = true;
+                btnNext.innerHTML = '<i class="bi bi-check2-all me-1"></i> All Remaining Technicians Listed';
+            } else {
+                btnNext.disabled = false;
+                btnNext.innerHTML = '<i class="bi bi-plus-lg me-1"></i> Next';
+            }
+        }
+    }
+
+    function createDraftRow() {
+        const tbody = document.getElementById('draftReviewRows');
+        if (!tbody) return;
+
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td>
+                <select class="form-select form-select-sm fw-bold text-dark tech-select"></select>
+            </td>
+            <td>
+                <textarea class="form-control form-control-sm review-textarea discipline-input" rows="2" placeholder="Discipline (optional)"></textarea>
+            </td>
+            <td>
+                <textarea class="form-control form-control-sm review-textarea review-input" rows="2" placeholder="Review (optional)"></textarea>
+            </td>
+            <td>
+                <textarea class="form-control form-control-sm review-textarea remark-input" rows="2" placeholder="Remark (optional)"></textarea>
+            </td>
+            <td class="text-center">
+                <button type="button" class="btn btn-outline-danger btn-sm btn-remove-draft" title="Remove Row">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </td>
+        `;
+
+        tr.querySelector('.tech-select').addEventListener('change', refreshAllDropdowns);
+        tr.querySelector('.btn-remove-draft').addEventListener('click', function() {
+            tr.remove();
+            refreshAllDropdowns();
+        });
+
+        tbody.appendChild(tr);
+        refreshAllDropdowns();
+    }
+
+    function addNextReviewRow() {
+        const rows = document.querySelectorAll('#draftReviewRows tr');
+        if (rows.length >= remainingTechnicians.length) return;
+
+        // Require selecting a technician on the current last row before popping up the next one
+        if (rows.length > 0) {
+            const lastSelect = rows[rows.length - 1].querySelector('.tech-select');
+            if (!lastSelect.value) {
+                Swal.fire({
+                    icon: 'info',
+                    title: 'Select Technician First',
+                    text: 'Please select a technician in the current row before clicking Next.',
+                    confirmButtonColor: '#0d6efd'
+                });
+                lastSelect.focus();
+                return;
+            }
+        }
+        createDraftRow();
+    }
+
+    function saveBatchReviews() {
+        const payload = [];
+        document.querySelectorAll('#draftReviewRows tr').forEach(tr => {
+            const techId = tr.querySelector('.tech-select').value;
+            if (techId) {
+                payload.push({
+                    technician_id: techId,
+                    discipline: tr.querySelector('.discipline-input').value.trim(),
+                    review: tr.querySelector('.review-input').value.trim(),
+                    remark: tr.querySelector('.remark-input').value.trim()
+                });
+            }
+        });
+
+        if (payload.length === 0) {
+            Swal.fire('No Technician Selected', 'Please select at least one technician before saving.', 'warning');
+            return;
+        }
+
+        const btn = document.getElementById('btnSaveDraftReviews');
+        const originalHTML = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Saving...';
+
+        fetch("{% url 'save_technician_reviews_ajax' %}", {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': '{{ csrf_token }}'
+            },
+            body: JSON.stringify({ reviews: payload })
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.status === 'success') {
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Saved!',
+                    text: data.message,
+                    timer: 1300,
+                    showConfirmButton: false
+                }).then(() => reloadPreservingTab('daily'));
+            } else {
+                btn.disabled = false;
+                btn.innerHTML = originalHTML;
+                Swal.fire('Error', data.message || 'Could not save reviews.', 'error');
+            }
+        })
+        .catch(() => {
+            btn.disabled = false;
+            btn.innerHTML = originalHTML;
+            Swal.fire('Error', 'Network error occurred while saving reviews.', 'error');
+        });
+    }
+
+    // ==============================================
+    // SHARED: EDIT & DELETE REVIEW LOGIC
+    // ==============================================
+    function openEditReviewModal(btnEl) {
+        document.getElementById('editReviewId').value = btnEl.dataset.id;
+        document.getElementById('editReviewTech').textContent = btnEl.dataset.tech;
+        document.getElementById('editReviewDate').textContent = btnEl.dataset.date;
+        document.getElementById('editReviewBy').textContent = btnEl.dataset.reviewedBy;
+        document.getElementById('editDiscipline').value = btnEl.dataset.discipline || '';
+        document.getElementById('editReviewText').value = btnEl.dataset.review || '';
+        document.getElementById('editRemark').value = btnEl.dataset.remark || '';
+
+        const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('editReviewModal'));
+        modal.show();
+    }
+
+    function submitEditReview() {
+        const reviewId = document.getElementById('editReviewId').value;
+        const btn = document.getElementById('btnConfirmEditReview');
+        const originalHTML = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Saving...';
+
+        fetch(`/reviews/ajax/update/${reviewId}/`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': '{{ csrf_token }}'
+            },
+            body: JSON.stringify({
+                discipline: document.getElementById('editDiscipline').value,
+                review: document.getElementById('editReviewText').value,
+                remark: document.getElementById('editRemark').value
+            })
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.status === 'success') {
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Updated!',
+                    text: data.message,
+                    timer: 1100,
+                    showConfirmButton: false
+                }).then(() => reloadPreservingTab(currentTabState));
+            } else {
+                btn.disabled = false;
+                btn.innerHTML = originalHTML;
+                Swal.fire('Error', data.message || 'Could not update review.', 'error');
+            }
+        })
+        .catch(() => {
+            btn.disabled = false;
+            btn.innerHTML = originalHTML;
+            Swal.fire('Error', 'Network error occurred.', 'error');
+        });
+    }
+
+    function deleteReview(reviewId, tabSource) {
+        Swal.fire({
+            title: 'Delete this review?',
+            text: 'This record will be permanently removed.',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#dc3545',
+            cancelButtonColor: '#6c757d',
+            confirmButtonText: 'Yes, delete it'
+        }).then(result => {
+            if (result.isConfirmed) {
+                fetch(`/reviews/ajax/delete/${reviewId}/`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': '{{ csrf_token }}'
+                    }
+                })
+                .then(r => r.json())
+                .then(data => {
+                    if (data.status === 'success') {
+                        Swal.fire({
+                            icon: 'success',
+                            title: 'Deleted!',
+                            timer: 1100,
+                            showConfirmButton: false
+                        }).then(() => reloadPreservingTab(tabSource));
+                    } else {
+                        Swal.fire('Error', data.message || 'Could not delete review.', 'error');
+                    }
+                })
+                .catch(() => Swal.fire('Error', 'Network error occurred.', 'error'));
+            }
+        });
+    }
+
+    // ==============================================
+    // TAB 2: SELECTION, PRINT, & CSV EXPORT
+    // ==============================================
+    function getTargetHistoryRecords() {
+        const checkedIds = Array.from(document.querySelectorAll('.review-row-checkbox:checked'))
+            .map(cb => String(cb.value));
+
+        // Select None => Select All filtered records
+        if (checkedIds.length === 0) {
+            return historyReviewsData;
+        }
+        return historyReviewsData.filter(r => checkedIds.includes(String(r.id)));
+    }
+
+    function updateSelectionIndicator() {
+        const checkboxes = document.querySelectorAll('.review-row-checkbox');
+        const checked = document.querySelectorAll('.review-row-checkbox:checked');
+        const selectAll = document.getElementById('selectAllReviews');
+        const label = document.getElementById('selectionStatusText');
+
+        if (selectAll && checkboxes.length > 0) {
+            selectAll.checked = (checked.length === checkboxes.length);
+            selectAll.indeterminate = (checked.length > 0 && checked.length < checkboxes.length);
+        }
+
+        if (label) {
+            if (checked.length === 0) {
+                label.textContent = `None selected (Print/Export will include all ${historyReviewsData.length} filtered record${historyReviewsData.length === 1 ? '' : 's'})`;
+            } else {
+                label.textContent = `${checked.length} of ${historyReviewsData.length} record${historyReviewsData.length === 1 ? '' : 's'} selected`;
+            }
+        }
+    }
+
+    function exportReviewsCSV() {
+        const records = getTargetHistoryRecords();
+        if (records.length === 0) {
+            Swal.fire('No Records', 'There are no review records to export.', 'info');
+            return;
+        }
+
+        const cleanCSV = (val) => {
+            if (!val) return '';
+            return String(val).replace(/[\t\r\n]+/g, ' ').replace(/"/g, '""').trim();
+        };
+
+        const headers = ['Date', 'Technician Name', 'Discipline', 'Review', 'Remark', 'Reviewed By'];
+        const csvLines = [headers.join(',')];
+
+        records.forEach(r => {
+            const row = [
+                r.date_display,
+                r.technician,
+                r.discipline || '-',
+                r.review || '-',
+                r.remark || '-',
+                r.reviewed_by
+            ];
+            csvLines.push(row.map(cell => `"${cleanCSV(cell)}"`).join(','));
+        });
+
+        const csvString = '\uFEFF' + csvLines.join('\n');
+        const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = `Technician_Reviews_{{ today|date:"Y-m-d" }}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    }
+
+    function printSelectedReviews() {
+        const records = getTargetHistoryRecords();
+        if (records.length === 0) {
+            Swal.fire('No Records', 'There are no review records to print.', 'info');
+            return;
+        }
+
+        const rowsHTML = records.map((r, idx) => `
+            <tr>
+                <td style="text-align:center;">${idx + 1}</td>
+                <td style="white-space:nowrap;">${escapeHtml(r.date_display)}</td>
+                <td><strong>${escapeHtml(r.technician)}</strong></td>
+                <td style="white-space:pre-line;">${escapeHtml(r.discipline || '-')}</td>
+                <td style="white-space:pre-line;">${escapeHtml(r.review || '-')}</td>
+                <td style="white-space:pre-line;">${escapeHtml(r.remark || '-')}</td>
+                <td style="white-space:nowrap;">${escapeHtml(r.reviewed_by)}</td>
+            </tr>
+        `).join('');
+
+        const filterParts = [];
+        const df = "{{ date_from|escapejs }}";
+        const dt = "{{ date_to|escapejs }}";
+        if (df) filterParts.push(`From: ${df}`);
+        if (dt) filterParts.push(`To: ${dt}`);
+        const filterSummary = filterParts.length ? filterParts.join(' | ') : 'All Dates';
+        const printedOn = new Date().toLocaleDateString('en-GB');
+
+        const printFrame = document.createElement('iframe');
+        printFrame.style.position = 'fixed';
+        printFrame.style.width = '0';
+        printFrame.style.height = '0';
+        printFrame.style.border = '0';
+        document.body.appendChild(printFrame);
+
+        const doc = printFrame.contentWindow.document;
+        doc.open();
+        doc.write(`
+            <html>
+            <head>
+                <title>Technician Reviews Report</title>
+                <style>
+                    body { font-family: Arial, sans-serif; font-size: 11px; color: #000; padding: 20px; }
+                    .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #000; padding-bottom: 10px; margin-bottom: 16px; }
+                    .header h2 { margin: 0 0 4px 0; font-size: 16px; }
+                    .header p { margin: 0; font-size: 11px; color: #333; }
+                    .meta { display: flex; justify-content: space-between; margin-bottom: 12px; font-size: 11px; }
+                    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+                    th { background-color: #f2f2f2; border: 1px solid #000; padding: 6px; text-align: left; font-size: 10px; text-transform: uppercase; }
+                    td { border: 1px solid #000; padding: 6px; vertical-align: top; word-wrap: break-word; font-size: 10px; }
+                </style>
+            </head>
+            <body>
+                <div class="header">
+                    <div>
+                        <h2>ETIHAD CONSTRUCTION SPS L.L.C.</h2>
+                        <p>Technician Daily Review Report</p>
+                    </div>
+                    <div style="text-align: right;">
+                        <strong>Printed On:</strong> ${printedOn}<br>
+                        <strong>Total Records:</strong> ${records.length}
+                    </div>
+                </div>
+                <div class="meta">
+                    <div><strong>Filter Range:</strong> ${escapeHtml(filterSummary)}</div>
+                    <div><strong>Printed By:</strong> {{ request.user.username|escapejs }}</div>
+                </div>
+                <table>
+                    <thead>
+                        <tr>
+                            <th style="width: 4%; text-align:center;">#</th>
+                            <th style="width: 10%;">Date</th>
+                            <th style="width: 13%;">Technician</th>
+                            <th style="width: 19%;">Discipline</th>
+                            <th style="width: 24%;">Review</th>
+                            <th style="width: 19%;">Remark</th>
+                            <th style="width: 11%;">Reviewed By</th>
+                        </tr>
+                    </thead>
+                    <tbody>${rowsHTML}</tbody>
+                </table>
+            </body>
+            </html>
+        `);
+        doc.close();
+
+        printFrame.contentWindow.focus();
+        setTimeout(() => {
+            printFrame.contentWindow.print();
+            document.body.removeChild(printFrame);
+        }, 250);
+    }
+
+    // ==============================================
+    // INITIALIZATION
+    // ==============================================
+    document.addEventListener('DOMContentLoaded', function() {
+        flatpickr('.flatpickr-date', {
+            altInput: true,
+            altFormat: 'd/m/Y',
+            dateFormat: 'Y-m-d'
+        });
+
+        // Start Tab 1 with 1 draft row if there are remaining unreviewed technicians
+        if (remainingTechnicians.length > 0 && document.getElementById('draftReviewRows')) {
+            createDraftRow();
+        }
+
+        // Tab 2 checkbox listeners
+        const selectAll = document.getElementById('selectAllReviews');
+        if (selectAll) {
+            selectAll.addEventListener('change', function() {
+                document.querySelectorAll('.review-row-checkbox').forEach(cb => {
+                    cb.checked = this.checked;
+                });
+                updateSelectionIndicator();
+            });
+        }
+
+        document.querySelectorAll('.review-row-checkbox').forEach(cb => {
+            cb.addEventListener('change', updateSelectionIndicator);
+        });
+    });
+</script>
+{% endblock %}

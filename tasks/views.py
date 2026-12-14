@@ -38,7 +38,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from datetime import datetime, timedelta
 from django.contrib import messages
-from .models import TaskAttachment,MaterialRequest,RequestedMaterialItem  # Ensure you import this at the top
+from .models import TaskAttachment,MaterialRequest,RequestedMaterialItem, TechnicianReview
 import uuid
 from .models import Profile
 import pytz  # Import pytz
@@ -3097,3 +3097,193 @@ def toggle_paid_status_ajax(request, task_id):
             return JsonResponse({'status': 'error', 'message': str(e)}, status=500)
 
     return JsonResponse({'status': 'error', 'message': 'Unauthorized'}, status=403)
+
+
+
+
+
+@login_required
+def technician_reviews_page(request):
+    if not is_admin_strict(request.user):
+        raise PermissionDenied("Only administrators can access Technician Reviews.")
+
+    dubai_tz = pytz.timezone('Asia/Dubai')
+    today = timezone.now().astimezone(dubai_tz).date()
+
+    # All active technicians
+    all_technicians = User.objects.filter(
+        profile__role='Technician',
+        is_active=True
+    ).order_by('username')
+
+    # --- TAB 1: Today's Reviews & Remaining Technicians ---
+    todays_reviews = TechnicianReview.objects.filter(
+        review_date=today
+    ).select_related('technician', 'reviewed_by').order_by('-updated_at')
+
+    reviewed_today_ids = set(todays_reviews.values_list('technician_id', flat=True))
+    remaining_technicians_data = [
+        {'id': tech.id, 'username': tech.username}
+        for tech in all_technicians
+        if tech.id not in reviewed_today_ids
+    ]
+
+    # --- TAB 2: Saved History & Filters ---
+    date_from = request.GET.get('date_from', '').strip()
+    date_to = request.GET.get('date_to', '').strip()
+    tech_filter = request.GET.get('technician', '').strip()
+
+    # Stay on History tab when filtering or explicitly requested
+    active_tab = request.GET.get('tab', '').strip()
+    if not active_tab:
+        active_tab = 'history' if (date_from or date_to or tech_filter) else 'daily'
+
+    history_qs = TechnicianReview.objects.select_related(
+        'technician', 'reviewed_by'
+    ).order_by('-review_date', '-updated_at')
+
+    if tech_filter:
+        if tech_filter.isdigit():
+            history_qs = history_qs.filter(technician_id=int(tech_filter))
+        else:
+            history_qs = history_qs.filter(technician__username__icontains=tech_filter)
+
+    if date_from:
+        try:
+            parsed_from = datetime.strptime(date_from, '%Y-%m-%d').date()
+            history_qs = history_qs.filter(review_date__gte=parsed_from)
+        except ValueError:
+            pass
+
+    if date_to:
+        try:
+            parsed_to = datetime.strptime(date_to, '%Y-%m-%d').date()
+            history_qs = history_qs.filter(review_date__lte=parsed_to)
+        except ValueError:
+            pass
+
+    history_reviews = list(history_qs)
+    history_reviews_data = [
+        {
+            'id': r.id,
+            'date': r.review_date.strftime('%Y-%m-%d'),
+            'date_display': r.review_date.strftime('%d/%m/%Y'),
+            'technician': r.technician.username,
+            'discipline': r.discipline or '',
+            'review': r.review or '',
+            'remark': r.remark or '',
+            'reviewed_by': r.reviewed_by.username if r.reviewed_by else 'Unknown',
+        }
+        for r in history_reviews
+    ]
+
+    context = {
+        'today': today,
+        'today_display': today.strftime('%d %b %Y'),
+        'all_technicians': all_technicians,
+        'total_tech_count': all_technicians.count(),
+        'reviewed_today_count': len(reviewed_today_ids),
+        'todays_reviews': todays_reviews,
+        'remaining_technicians_data': remaining_technicians_data,
+        'history_reviews': history_reviews,
+        'history_reviews_data': history_reviews_data,
+        'active_tab': active_tab,
+        'date_from': date_from,
+        'date_to': date_to,
+        'selected_technician': tech_filter,
+    }
+    return render(request, 'tasks/technician_reviews.html', context)
+
+
+@login_required
+@require_POST
+def save_technician_reviews_ajax(request):
+    if not is_admin_strict(request.user):
+        return JsonResponse({'status': 'error', 'message': 'Unauthorized'}, status=403)
+
+    try:
+        data = json.loads(request.body)
+        rows = data.get('reviews', [])
+
+        if not rows:
+            return JsonResponse({'status': 'error', 'message': 'Please select at least one technician to save.'}, status=400)
+
+        dubai_tz = pytz.timezone('Asia/Dubai')
+        today = timezone.now().astimezone(dubai_tz).date()
+
+        saved_count = 0
+        skipped_names = []
+
+        for row in rows:
+            tech_id = row.get('technician_id')
+            if not tech_id:
+                continue
+
+            tech = User.objects.filter(id=tech_id, profile__role='Technician', is_active=True).first()
+            if not tech:
+                continue
+
+            # Prevent overwriting an existing review for today during batch creation
+            if TechnicianReview.objects.filter(technician=tech, review_date=today).exists():
+                skipped_names.append(tech.username)
+                continue
+
+            TechnicianReview.objects.create(
+                technician=tech,
+                review_date=today,
+                discipline=str(row.get('discipline') or '').strip(),
+                review=str(row.get('review') or '').strip(),
+                remark=str(row.get('remark') or '').strip(),
+                reviewed_by=request.user
+            )
+            saved_count += 1
+
+        if saved_count == 0:
+            msg = 'No new reviews were saved.'
+            if skipped_names:
+                msg = f"Already reviewed today: {', '.join(skipped_names)}."
+            return JsonResponse({'status': 'error', 'message': msg}, status=400)
+
+        message = f"Saved {saved_count} review{'s' if saved_count != 1 else ''} for today."
+        if skipped_names:
+            message += f" Skipped already reviewed: {', '.join(skipped_names)}."
+
+        return JsonResponse({'status': 'success', 'message': message})
+    except Exception as e:
+        return JsonResponse({'status': 'error', 'message': str(e)}, status=500)
+
+
+@login_required
+@require_POST
+def update_technician_review_ajax(request, review_id):
+    if not is_admin_strict(request.user):
+        return JsonResponse({'status': 'error', 'message': 'Unauthorized'}, status=403)
+
+    review_obj = get_object_or_404(TechnicianReview, id=review_id)
+
+    try:
+        data = json.loads(request.body)
+        review_obj.discipline = str(data.get('discipline') or '').strip()
+        review_obj.review = str(data.get('review') or '').strip()
+        review_obj.remark = str(data.get('remark') or '').strip()
+        review_obj.reviewed_by = request.user
+        review_obj.save()
+
+        return JsonResponse({
+            'status': 'success',
+            'message': 'Review updated successfully.',
+            'reviewed_by': request.user.username
+        })
+    except Exception as e:
+        return JsonResponse({'status': 'error', 'message': str(e)}, status=500)
+
+
+@login_required
+@require_POST
+def delete_technician_review_ajax(request, review_id):
+    if not is_admin_strict(request.user):
+        return JsonResponse({'status': 'error', 'message': 'Unauthorized'}, status=403)
+
+    review_obj = get_object_or_404(TechnicianReview, id=review_id)
+    review_obj.delete()
+    return JsonResponse({'status': 'success', 'message': 'Review deleted successfully.'})
